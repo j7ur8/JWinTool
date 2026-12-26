@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Console subsystem (Exe), so a shell waits for it and stdout lands where
+       the caller expects. Shares the engine with the tray app. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <RootNamespace>JWinTool.Cli</RootNamespace>
+    <AssemblyName>JWinTool.Cli</AssemblyName>
+    <ApplicationManifest>..\..\app.manifest</ApplicationManifest>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JWinTool.Core\JWinTool.Core.csproj" />
+  </ItemGroup>
+
+</Project>

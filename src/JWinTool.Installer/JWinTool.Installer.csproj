@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The setup executable. WinExe for the same no-console reason as the tray
+       app, but with its own manifest: replacing files under Program Files and
+       writing the HKLM Uninstall entry need an elevated token, so this exe
+       asks for it (the tray app itself stays asInvoker). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>JWinTool.Installer</RootNamespace>
+    <AssemblyName>JWinTool.Setup</AssemblyName>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JWinTool.Core\JWinTool.Core.csproj" />
+  </ItemGroup>
+
+  <!-- build.ps1 zips dist\JWinTool and points PayloadZipPath at the zip; it is
+       embedded so the published single-file setup carries the whole program.
+       Plain builds have no payload and refuse to install (see Payload.cs). -->
+  <ItemGroup Condition="'$(PayloadZipPath)' != ''">
+    <EmbeddedResource Include="$(PayloadZipPath)" LogicalName="payload.zip" />
+  </ItemGroup>
+
+</Project>

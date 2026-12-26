@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The engine. Deliberately references no UI assembly: an xUnit test asserts
+       this, so the tray app and the CLI can both drive it and the whole proxy
+       engine stays testable without a message loop. -->
+  <PropertyGroup>
+    <RootNamespace>JWinTool.Core</RootNamespace>
+  </PropertyGroup>
+
+  <!-- The interop structs are internal, and their layout is load-bearing: a wrong
+       size makes SendInput reject a whole synthesized sequence with no error. The
+       tests pin those sizes, so they need to see the declarations. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="JWinTool.Core.Tests" />
+  </ItemGroup>
+
+  <!-- DPAPI for the update-proxy password. Windows-only like the rest of the
+       product; the package is the one Microsoft ships for CryptProtectData. -->
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.0" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,276 @@
+name: Release
+
+# Builds the Windows installer for a tag and publishes it as a GitHub Release.
+# Triggered by pushing a v* tag, by the tag workflow, or manually for an
+# existing tag. The installer is not code-signed: signing is left to whoever
+# owns the certificate, as README explains.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to publish a release for (for example v1.0.0)"
+        required: true
+        type: string
+  workflow_call:
+    inputs:
+      tag:
+        description: "Tag to publish a release for"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  # Group by the tag being published, not by the triggering ref: a manual
+  # dispatch from master and a tag push for the same release must not run in
+  # parallel, and two different manual dispatches must not share a group.
+  group: release-${{ inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  # Resolves the tag before anything else so every later job reads it from a job
+  # output, which is available in every context rather than only in step inputs.
+  resolve:
+    name: Resolve the tag
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+    steps:
+      - id: resolve
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          set -eu
+          tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+          case "${tag}" in
+            v*) ;;
+            *) echo "expected a v* tag, got \"${tag}\"" >&2; exit 1 ;;
+          esac
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Releasing ${tag}"
+
+  verify:
+    name: Verify the tag
+    needs: resolve
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Check the tag matches the declared version
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -eu
+          # A tag that disagrees with VERSION would name artifacts it does not
+          # contain: the installer is named by the version in that file.
+          declared=$(tr -d '\r\n' < VERSION)
+          case "${declared}" in
+            *[!0-9.]* | "" | .* | *.) echo "VERSION is not a plain X.Y.Z value: \"${declared}\"" >&2; exit 1 ;;
+          esac
+          if [ "$(printf '%s' "${declared}" | awk -F. '{print NF}')" -ne 3 ]; then
+            echo "VERSION must have exactly three dot-separated parts: \"${declared}\"" >&2
+            exit 1
+          fi
+          printf '%s' "${declared}" | awk -F. '{
+            for (i = 1; i <= NF; i++) {
+              if ($i !~ /^[0-9]+$/) exit 1
+              if ($i ~ /^0[0-9]/) exit 1
+            }
+          }' || { echo "VERSION parts must be plain numbers without leading zeros: \"${declared}\"" >&2; exit 1; }
+          if [ "${TAG}" != "v${declared}" ]; then
+            echo "tag ${TAG} does not match the declared version ${declared}" >&2
+            exit 1
+          fi
+          echo "${TAG} matches the declared version"
+
+  build:
+    name: Build the Windows installer
+    needs: [resolve, verify]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      # -Proxy '' clears the local Clash proxy default build.ps1 carries: the
+      # runner reaches NuGet directly.
+      - name: Build, test and package
+        shell: pwsh
+        run: ./build.ps1 -Proxy ''
+
+      - name: Verify the installer and stage the release files
+        shell: bash
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -eu
+          cd dist
+          name="JWinTool-setup-${TAG#v}.exe"
+          test -f "${name}" || { echo "no installer at dist/${name}" >&2; exit 1; }
+          sha256sum "${name}" | tee "${name}.sha256"
+
+      # The manifest is what "Check for Updates" reads. It is generated from the
+      # installer that was just built, signed with the repository secret, and
+      # verified against the public key compiled into the application before it
+      # may be uploaded; a manifest installed copies would refuse stops the run.
+      - name: Generate and sign the update manifest
+        shell: pwsh
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          UPDATE_SIGNING_PRIVATE_KEY: ${{ secrets.UPDATE_SIGNING_PRIVATE_KEY }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG -replace '^v', ''
+          # Both scripts throw on failure; a terminating error fails the step.
+          # They are PowerShell scripts, so there is no native $LASTEXITCODE to check.
+          & ./scripts/generate-update-manifest.ps1 `
+            -Version $version `
+            -Repository $env:GITHUB_REPOSITORY `
+            -InstallerPath "dist/JWinTool-setup-$version.exe" `
+            -Notes "See the release notes for changes." `
+            -Output 'dist/latest.json'
+          & ./scripts/sign-update-manifest.ps1 `
+            -ManifestPath 'dist/latest.json' `
+            -SignaturePath 'dist/latest.json.sig'
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: |
+            dist/JWinTool-setup-*.exe
+            dist/JWinTool-setup-*.exe.sha256
+            dist/latest.json
+            dist/latest.json.sig
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the release
+    needs: [resolve, build]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.resolve.outputs.tag }}
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-windows
+          path: dist
+
+      - name: List the release files
+        run: ls -la dist
+
+      - name: Check the release does not already exist
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -eu
+          # Publishing over an existing release would silently replace the
+          # assets a download may already have been verified against. Only a 404
+          # means "not there yet": any other status is an error, not a licence
+          # to publish.
+          status=$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${TAG}")
+          case "${status}" in
+            404) echo "no release for ${TAG} yet" ;;
+            200) echo "a release for ${TAG} already exists; refusing to overwrite it" >&2; exit 1 ;;
+            *) echo "could not check whether ${TAG} has a release: HTTP ${status}" >&2; exit 1 ;;
+          esac
+
+      - name: Build the release notes
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -eu
+          version="${TAG#v}"
+          previous=$(git describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)
+
+          cat > notes.md <<EOF
+          ## JWinTool ${version}
+
+          A single Windows tray utility that bundles everyday power tools: Clear
+          Screen, IJKL → Arrow Keys, and proxy profile management.
+
+          ### Install on Windows
+
+          1. Run \`JWinTool-setup-${version}.exe\` and accept the elevation prompt.
+          2. The installer is **not code-signed**, so SmartScreen may warn. Choose
+             **More info > Run anyway**.
+          3. Setup copies the program to \`C:\\Program Files\\JWinTool\`, registers an
+             entry under *Settings → Apps*, creates a Start Menu shortcut, and can
+             launch the tray app when done.
+
+          Upgrading keeps your settings (\`%APPDATA%\\JWinTool\\settings.json\`) and
+          proxy profiles (\`%USERPROFILE%\\.jpmanager\`).
+
+          ### Updating
+
+          JWinTool ${version} and later check for a new release shortly after
+          launch and offer to install it when one is published. An update is only
+          installed if its manifest carries the signature of the key compiled into
+          the app and the installer matches the SHA-256 in that manifest. Builds
+          before 1.0.1 have to be replaced by hand once; after that they update in
+          place.
+
+          ### Verifying the download
+
+          \`\`\`powershell
+          Get-FileHash JWinTool-setup-${version}.exe -Algorithm SHA256
+          \`\`\`
+
+          The hash must match \`JWinTool-setup-${version}.exe.sha256\`.
+          EOF
+
+          if [ -n "${previous}" ]; then
+            {
+              echo
+              echo "### Changes since ${previous}"
+              echo
+              git log --no-merges --pretty='- %s (%h)' "${previous}..${TAG}"
+            } >> notes.md
+          else
+            {
+              echo
+              echo "### Changes"
+              echo
+              git log --no-merges --pretty='- %s (%h)' "${TAG}"
+            } >> notes.md
+          fi
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -eu
+          # --verify-tag refuses to invent a tag that was never pushed.
+          gh release create "${TAG}" \
+            --title "JWinTool ${TAG#v}" \
+            --notes-file notes.md \
+            --verify-tag \
+            dist/JWinTool-setup-*.exe \
+            dist/JWinTool-setup-*.exe.sha256 \
+            dist/latest.json \
+            dist/latest.json.sig

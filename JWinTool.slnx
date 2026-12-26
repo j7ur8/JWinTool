@@ -1,0 +1,11 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/JWinTool.App/JWinTool.App.csproj" />
+    <Project Path="src/JWinTool.Cli/JWinTool.Cli.csproj" />
+    <Project Path="src/JWinTool.Core/JWinTool.Core.csproj" />
+    <Project Path="src/JWinTool.Installer/JWinTool.Installer.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/JWinTool.Core.Tests/JWinTool.Core.Tests.csproj" />
+  </Folder>
+</Solution>

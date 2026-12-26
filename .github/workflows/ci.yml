@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+# Read-only: this workflow never writes to the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+  DOTNET_NOLOGO: '1'
+
+jobs:
+  # The whole product is Windows-only — the projects target net10.0-windows and
+  # the engine talks to the registry and WinINET — so a single Windows job is
+  # the whole check. It builds what build.ps1 builds and runs the test suite,
+  # without packaging an installer: that belongs to the release workflow.
+  build:
+    name: Build and test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the .NET SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check VERSION is a plain X.Y.Z value
+        shell: bash
+        run: |
+          set -eu
+          version=$(tr -d '\r\n' < VERSION)
+          case "${version}" in
+            *[!0-9.]* | "" | .* | *.) echo "VERSION must be a plain X.Y.Z value, got \"${version}\"" >&2; exit 1 ;;
+          esac
+          if [ "$(printf '%s' "${version}" | awk -F. '{print NF}')" -ne 3 ]; then
+            echo "VERSION must have exactly three dot-separated parts, got \"${version}\"" >&2
+            exit 1
+          fi
+          printf '%s' "${version}" | awk -F. '{
+            for (i = 1; i <= NF; i++) {
+              if ($i !~ /^[0-9]+$/) exit 1
+              if ($i ~ /^0[0-9]/) exit 1
+            }
+          }' || { echo "VERSION parts must be plain numbers without leading zeros, got \"${version}\"" >&2; exit 1; }
+          echo "VERSION ${version}"
+
+      - name: Build
+        run: |
+          foreach ($project in @(
+              'src/JWinTool.Core/JWinTool.Core.csproj',
+              'src/JWinTool.App/JWinTool.App.csproj',
+              'src/JWinTool.Cli/JWinTool.Cli.csproj',
+              'src/JWinTool.Installer/JWinTool.Installer.csproj')) {
+            dotnet build $project -c Release --nologo -v minimal
+            if ($LASTEXITCODE -ne 0) { throw "Build failed for $project" }
+          }
+
+      - name: Run tests
+        run: dotnet test tests/JWinTool.Core.Tests/JWinTool.Core.Tests.csproj -c Release --nologo -v minimal

@@ -1,0 +1,27 @@
+<Project>
+
+  <!-- Shared settings for every project in the repo. Individual csproj files
+       only declare what makes them different (OutputType, UseWindowsForms). -->
+  <PropertyGroup>
+    <!-- Windows-only by design: the engine touches HKCU and WinINET directly.
+         App/CLI/tests differ only in OutputType, so one TFM keeps the reference
+         graph trivial. -->
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <JWinToolVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</JWinToolVersion>
+    <Version>$(JWinToolVersion)</Version>
+    <AssemblyVersion>$(JWinToolVersion).0</AssemblyVersion>
+    <InformationalVersion>$(JWinToolVersion)</InformationalVersion>
+    <Product>JWinTool</Product>
+    <Authors>j7ur8</Authors>
+  </PropertyGroup>
+
+</Project>

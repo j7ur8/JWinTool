@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- WinExe (GUI subsystem) so launching from the tray produces no console
+       window. This is also why the CLI lives in its own project: the PE
+       subsystem is fixed at compile time and a WinExe cannot report stdout to
+       a parent shell. -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <UseWindowsForms>true</UseWindowsForms>
+    <RootNamespace>JWinTool.App</RootNamespace>
+    <AssemblyName>JWinTool</AssemblyName>
+    <ApplicationManifest>..\..\app.manifest</ApplicationManifest>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\JWinTool.Core\JWinTool.Core.csproj" />
+  </ItemGroup>
+
+</Project>
